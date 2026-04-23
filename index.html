@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Fact Verify</title>
+<style>
+* { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+:root {
+  --bg:#f7f7fa; --surface:#ffffff; --text:#0f0f14; --muted:#6b6b7a; --border:#e4e4ec;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#0f0f14; --surface:#1a1a24; --text:#e8e8f0; --muted:#8b8ba3; --border:#2a2a38; }
+}
+body {
+  margin:0;
+  font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+  background:var(--bg); color:var(--text);
+  font-size:17px; line-height:1.4;
+  -webkit-font-smoothing:antialiased;
+}
+.app {
+  max-width:560px; margin:0 auto; padding:16px;
+  padding-top:calc(16px + env(safe-area-inset-top));
+  padding-bottom:calc(16px + env(safe-area-inset-bottom));
+}
+.screen { display:none; }
+.screen.active { display:block; }
+.header {
+  display:flex; justify-content:space-between; align-items:center;
+  padding:12px 0; border-bottom:1px solid var(--border); margin-bottom:20px;
+  gap:12px;
+}
+.batch-name { font-weight:600; font-size:15px; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.progress { color:var(--muted); font-size:14px; font-variant-numeric:tabular-nums; }
+.fact { font-size:22px; font-weight:500; line-height:1.3; margin:24px 0 12px; }
+.source { font-size:13px; color:var(--muted); margin-bottom:32px; word-break:break-all; }
+.answers { display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px; margin-bottom:20px; }
+.btn { min-height:64px; border:none; border-radius:14px; font-size:22px; font-weight:700; color:white; cursor:pointer; font-family:inherit; transition:transform 0.05s; }
+.btn:active { transform:scale(0.97); }
+.btn-y { background:#34c759; }
+.btn-n { background:#ff3b30; }
+.btn-m { background:#ff9500; }
+textarea.comment {
+  width:100%; min-height:72px; padding:12px;
+  border:1px solid var(--border); border-radius:12px;
+  background:var(--surface); color:var(--text);
+  font-family:inherit; font-size:16px; resize:vertical;
+  margin-bottom:16px;
+}
+textarea.comment:focus { outline:2px solid #4a90e2; outline-offset:-1px; }
+.actions { display:flex; gap:10px; flex-wrap:wrap; }
+.btn-secondary {
+  flex:1; min-height:48px; padding:0 16px;
+  background:var(--surface); color:var(--text);
+  border:1px solid var(--border); border-radius:10px;
+  font-size:15px; font-weight:500; cursor:pointer; font-family:inherit;
+}
+.btn-secondary.danger { color:#ff3b30; }
+.btn-secondary:disabled { opacity:0.4; }
+input.url {
+  width:100%; padding:14px;
+  border:1px solid var(--border); border-radius:12px;
+  background:var(--surface); color:var(--text);
+  font-size:16px; font-family:inherit; margin-bottom:12px;
+}
+.btn-primary {
+  width:100%; min-height:52px;
+  background:#007aff; color:white; border:none; border-radius:12px;
+  font-size:17px; font-weight:600; cursor:pointer; font-family:inherit;
+  margin-bottom:8px;
+}
+.label { font-size:13px; color:var(--muted); margin:16px 0 6px; }
+.done { text-align:center; padding:40px 0; }
+.done h2 { margin:0 0 8px; font-size:24px; }
+.done p { color:var(--muted); margin:0 0 24px; }
+.error { color:#ff3b30; font-size:14px; margin:8px 0; }
+.hint { color:var(--muted); font-size:13px; margin:4px 0 12px; }
+.recent { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:16px; }
+.chip { font-size:12px; padding:6px 10px; border:1px solid var(--border); border-radius:20px; background:var(--surface); color:var(--text); cursor:pointer; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+h1 { font-size:22px; margin:0 0 16px; }
+</style>
+</head>
+<body>
+<div class="app">
+
+<div id="screen-url" class="screen active">
+  <h1>Fact Verify</h1>
+  <div class="label">Wybierz plik .md z iCloud Drive</div>
+  <input type="file" id="fileInput" accept=".md,.markdown,text/markdown,text/plain" class="url">
+  <div class="hint">Na iPhone: Files → iCloud Drive → folder z batchami. Odpowiedzi zapiszesz potem przez „Udostępnij → Zapisz w Plikach".</div>
+  <div id="urlError" class="error"></div>
+</div>
+
+<div id="screen-question" class="screen">
+  <div class="header">
+    <div class="batch-name" id="batchName">—</div>
+    <div class="progress" id="progress">0 / 0</div>
+  </div>
+  <div class="source" id="factId"></div>
+  <div class="fact" id="factText">—</div>
+  <div class="source" id="factSource"></div>
+  <div class="answers">
+    <button class="btn btn-y" data-ans="Y">Y</button>
+    <button class="btn btn-n" data-ans="N">N</button>
+    <button class="btn btn-m" data-ans="M">M</button>
+  </div>
+  <textarea id="commentInput" class="comment" placeholder="komentarz opcjonalny"></textarea>
+  <div class="actions">
+    <button id="backBtn" class="btn-secondary">← Wstecz</button>
+    <button id="exportBtn" class="btn-secondary">Eksportuj</button>
+    <button id="resetBtn" class="btn-secondary danger">Wyczyść</button>
+    <button id="changeUrlBtn" class="btn-secondary">Zmień plik</button>
+  </div>
+</div>
+
+<div id="screen-done" class="screen">
+  <div class="done">
+    <h2>Gotowe ✓</h2>
+    <p id="doneSummary">—</p>
+    <button id="exportDoneBtn" class="btn-primary">Pobierz zaktualizowany .md</button>
+    <button id="backToQuestionsBtn" class="btn-secondary" style="margin-top:12px; width:100%;">Wróć do pytań</button>
+  </div>
+</div>
+
+</div>
+
+<script>
+'use strict';
+
+const answerKey = (url) => 'fact-verify-' + url;
+
+const state = {
+  url: '',
+  raw: '',
+  frontmatter: '',
+  batchName: '',
+  preTable: '',
+  header: '',
+  separator: '',
+  rows: [],      // { id, fact, source, answer, comment, originalIdx, lineIdx }
+  postTable: '',
+  answers: {},   // id -> { answer, comment }
+  currentIdx: 0, // index into rows (0-based, points to current unanswered or last viewed)
+};
+
+const $ = (id) => document.getElementById(id);
+
+function showScreen(name) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  $('screen-' + name).classList.add('active');
+}
+
+function parseMarkdown(text) {
+  // Extract YAML frontmatter if present
+  let frontmatter = '';
+  let body = text;
+  const fm = text.match(/^---\n([\s\S]*?)\n---\n/);
+  if (fm) {
+    frontmatter = fm[0];
+    body = text.slice(fm[0].length);
+  }
+
+  // Batch name: try frontmatter title/name/batch, else first # heading, else filename
+  let batchName = '';
+  if (frontmatter) {
+    const m = frontmatter.match(/^(?:title|name|batch):\s*(.+)$/m);
+    if (m) batchName = m[1].trim().replace(/^["']|["']$/g, '');
+  }
+  if (!batchName) {
+    const h = body.match(/^#\s+(.+)$/m);
+    if (h) batchName = h[1].trim();
+  }
+
+  // Find the first table with header | id | fact | source | answer | comment |
+  const lines = body.split('\n');
+  let headerLine = -1;
+  for (let i = 0; i < lines.length - 1; i++) {
+    const h = lines[i];
+    const sep = lines[i + 1];
+    if (/^\|\s*id\s*\|\s*fact\s*\|\s*source\s*\|\s*answer\s*\|\s*comment\s*\|?\s*$/i.test(h)
+        && /^\|\s*-+\s*(\|\s*-+\s*){3,}\|?\s*$/.test(sep)) {
+      headerLine = i;
+      break;
+    }
+  }
+  if (headerLine === -1) throw new Error('Nie znaleziono tabeli z nagłówkiem | id | fact | source | answer | comment |');
+
+  const header = lines[headerLine];
+  const separator = lines[headerLine + 1];
+
+  // Parse rows until blank line or non-pipe line
+  const rows = [];
+  let lastRowLine = headerLine + 1;
+  for (let i = headerLine + 2; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line.trim().startsWith('|')) break;
+    if (line.trim() === '') break;
+    const cells = splitRow(line);
+    if (cells.length < 5) break;
+    rows.push({
+      id: cells[0],
+      fact: cells[1],
+      source: cells[2],
+      answer: cells[3],
+      comment: cells[4],
+      lineIdx: i,
+    });
+    lastRowLine = i;
+  }
+
+  const preTable = lines.slice(0, headerLine).join('\n');
+  const postTable = lines.slice(lastRowLine + 1).join('\n');
+
+  return { frontmatter, batchName, preTable, header, separator, rows, postTable };
+}
+
+function splitRow(line) {
+  // Split by `|` ignoring leading/trailing empty cells
+  let s = line.trim();
+  if (s.startsWith('|')) s = s.slice(1);
+  if (s.endsWith('|')) s = s.slice(0, -1);
+  return s.split('|').map(c => c.trim());
+}
+
+function buildMarkdown() {
+  const headerPart = state.frontmatter + (state.preTable ? state.preTable + '\n' : '');
+  const tableLines = [state.header, state.separator];
+  for (const r of state.rows) {
+    const a = state.answers[r.id];
+    const answer = a ? a.answer : r.answer;
+    const comment = a ? a.comment : r.comment;
+    tableLines.push(`| ${r.id} | ${r.fact} | ${r.source} | ${answer || ''} | ${comment || ''} |`);
+  }
+  const post = state.postTable ? '\n' + state.postTable : '';
+  return headerPart + tableLines.join('\n') + post;
+}
+
+function loadAnswers() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(answerKey(state.url)) || '{}');
+    state.answers = saved.answers || {};
+  } catch { state.answers = {}; }
+  // Seed from rows that are already filled in markdown
+  for (const r of state.rows) {
+    if (r.answer && !state.answers[r.id]) {
+      state.answers[r.id] = { answer: r.answer.toUpperCase(), comment: r.comment || '' };
+    }
+  }
+}
+
+function saveAnswers() {
+  localStorage.setItem(answerKey(state.url), JSON.stringify({ answers: state.answers, ts: Date.now() }));
+}
+
+function firstUnansweredIdx() {
+  for (let i = 0; i < state.rows.length; i++) {
+    if (!state.answers[state.rows[i].id]) return i;
+  }
+  return state.rows.length; // all answered
+}
+
+function answeredCount() {
+  return state.rows.filter(r => state.answers[r.id]).length;
+}
+
+function renderQuestion() {
+  if (state.currentIdx >= state.rows.length) {
+    renderDone();
+    return;
+  }
+  showScreen('question');
+  const r = state.rows[state.currentIdx];
+  $('batchName').textContent = state.batchName || '(bez nazwy)';
+  $('progress').textContent = `${state.currentIdx + 1} / ${state.rows.length}`;
+  $('factId').textContent = r.id;
+  $('factText').textContent = r.fact;
+  $('factSource').textContent = r.source;
+  const existing = state.answers[r.id];
+  $('commentInput').value = existing ? (existing.comment || '') : '';
+  $('backBtn').disabled = state.currentIdx === 0;
+}
+
+function renderDone() {
+  showScreen('done');
+  const ans = answeredCount();
+  $('doneSummary').textContent = `${ans} / ${state.rows.length} odpowiedzi zapisanych w tej przeglądarce.`;
+}
+
+function answer(val) {
+  const r = state.rows[state.currentIdx];
+  if (!r) return;
+  const comment = $('commentInput').value.trim();
+  state.answers[r.id] = { answer: val, comment };
+  saveAnswers();
+  state.currentIdx++;
+  if (state.currentIdx >= state.rows.length) renderDone();
+  else renderQuestion();
+}
+
+function goBack() {
+  if (state.currentIdx === 0) return;
+  // Save current comment in case user typed then hit back
+  const r = state.rows[state.currentIdx];
+  if (r) {
+    const comment = $('commentInput').value.trim();
+    const existing = state.answers[r.id];
+    if (existing) { existing.comment = comment; saveAnswers(); }
+  }
+  state.currentIdx--;
+  renderQuestion();
+}
+
+async function saveFile(filename, content) {
+  const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
+  const file = new File([blob], filename, { type: 'text/markdown' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: filename });
+      return;
+    } catch (e) {
+      if (e.name === 'AbortError') return;
+    }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 100);
+}
+
+function exportFilename() {
+  let name = 'batch.md';
+  if (state._fileName) {
+    name = state._fileName;
+  } else if (state.url && state.url.startsWith('http')) {
+    try { name = new URL(state.url).pathname.split('/').pop() || 'batch.md'; } catch {}
+  }
+  return name.replace(/\.md$/i, '') + '-answered.md';
+}
+
+function loadFromText(text, sourceKey) {
+  $('urlError').textContent = '';
+  try {
+    const parsed = parseMarkdown(text);
+    Object.assign(state, { url: sourceKey, raw: text, ...parsed });
+    loadAnswers();
+    state.currentIdx = firstUnansweredIdx();
+    if (state.currentIdx >= state.rows.length) renderDone();
+    else renderQuestion();
+  } catch (e) {
+    $('urlError').textContent = 'Błąd: ' + e.message;
+  }
+}
+
+function loadFile(file) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    const key = 'file:' + (file.name || 'batch.md');
+    state._fileName = file.name;
+    loadFromText(String(reader.result), key);
+  };
+  reader.onerror = () => { $('urlError').textContent = 'Błąd odczytu pliku'; };
+  reader.readAsText(file);
+}
+
+// Event wiring
+document.querySelectorAll('[data-ans]').forEach(btn => {
+  btn.addEventListener('click', () => answer(btn.dataset.ans));
+});
+$('backBtn').addEventListener('click', goBack);
+$('exportBtn').addEventListener('click', () => saveFile(exportFilename(), buildMarkdown()));
+$('exportDoneBtn').addEventListener('click', () => saveFile(exportFilename(), buildMarkdown()));
+$('backToQuestionsBtn').addEventListener('click', () => {
+  state.currentIdx = Math.max(0, state.rows.length - 1);
+  renderQuestion();
+});
+$('resetBtn').addEventListener('click', () => {
+  if (!confirm('Wyczyścić wszystkie odpowiedzi dla tego batcha?')) return;
+  localStorage.removeItem(answerKey(state.url));
+  state.answers = {};
+  state.currentIdx = 0;
+  renderQuestion();
+});
+$('changeUrlBtn').addEventListener('click', () => {
+  $('fileInput').value = '';
+  showScreen('url');
+});
+$('fileInput').addEventListener('change', (e) => {
+  const f = e.target.files && e.target.files[0];
+  if (f) loadFile(f);
+});
+
+// Keyboard shortcuts (desktop bonus)
+document.addEventListener('keydown', (e) => {
+  if (!$('screen-question').classList.contains('active')) return;
+  if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') return;
+  const k = e.key.toLowerCase();
+  if (k === 'y') answer('Y');
+  else if (k === 'n') answer('N');
+  else if (k === 'm') answer('M');
+  else if (k === 'arrowleft') goBack();
+});
+
+</script>
+</body>
+</html>
