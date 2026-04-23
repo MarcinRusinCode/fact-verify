@@ -136,13 +136,10 @@ const state = {
   raw: '',
   frontmatter: '',
   batchName: '',
-  preTable: '',
-  header: '',
-  separator: '',
-  rows: [],      // { id, fact, source, answer, comment, originalIdx, lineIdx }
-  postTable: '',
-  answers: {},   // id -> { answer, comment }
-  currentIdx: 0, // index into rows (0-based, points to current unanswered or last viewed)
+  segments: [], // [{type:'text', lines:[]} | {type:'table', header, separator, rows:[{id,fact,source,answer,comment}]}]
+  rows: [],     // flat refs to all table rows in order
+  answers: {},  // id -> { answer, comment }
+  currentIdx: 0,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -173,47 +170,43 @@ function parseMarkdown(text) {
     if (h) batchName = h[1].trim();
   }
 
-  // Find the first table with header | id | fact | source | answer | comment |
   const lines = body.split('\n');
-  let headerLine = -1;
-  for (let i = 0; i < lines.length - 1; i++) {
+  const segments = [];
+  const rows = [];
+  let textBuf = [];
+  const flushText = () => {
+    if (textBuf.length) { segments.push({ type:'text', lines: textBuf }); textBuf = []; }
+  };
+  const headerRe = /^\|\s*id\s*\|\s*fact\s*\|\s*source\s*\|\s*answer\s*\|\s*comment\s*\|?\s*$/i;
+  const sepRe = /^\|\s*-+\s*(\|\s*-+\s*){3,}\|?\s*$/;
+
+  for (let i = 0; i < lines.length; i++) {
     const h = lines[i];
     const sep = lines[i + 1];
-    if (/^\|\s*id\s*\|\s*fact\s*\|\s*source\s*\|\s*answer\s*\|\s*comment\s*\|?\s*$/i.test(h)
-        && /^\|\s*-+\s*(\|\s*-+\s*){3,}\|?\s*$/.test(sep)) {
-      headerLine = i;
-      break;
+    if (headerRe.test(h) && sep !== undefined && sepRe.test(sep)) {
+      flushText();
+      const tableRows = [];
+      let j = i + 2;
+      for (; j < lines.length; j++) {
+        const ln = lines[j];
+        if (!ln.trim().startsWith('|')) break;
+        const cells = splitRow(ln);
+        if (cells.length < 5) break;
+        const row = { id: cells[0], fact: cells[1], source: cells[2], answer: cells[3], comment: cells[4] };
+        tableRows.push(row);
+        rows.push(row);
+      }
+      segments.push({ type:'table', header: h, separator: sep, rows: tableRows });
+      i = j - 1;
+    } else {
+      textBuf.push(h);
     }
   }
-  if (headerLine === -1) throw new Error('Nie znaleziono tabeli z nagłówkiem | id | fact | source | answer | comment |');
+  flushText();
 
-  const header = lines[headerLine];
-  const separator = lines[headerLine + 1];
+  if (rows.length === 0) throw new Error('Nie znaleziono żadnej tabeli z nagłówkiem | id | fact | source | answer | comment |');
 
-  // Parse rows until blank line or non-pipe line
-  const rows = [];
-  let lastRowLine = headerLine + 1;
-  for (let i = headerLine + 2; i < lines.length; i++) {
-    const line = lines[i];
-    if (!line.trim().startsWith('|')) break;
-    if (line.trim() === '') break;
-    const cells = splitRow(line);
-    if (cells.length < 5) break;
-    rows.push({
-      id: cells[0],
-      fact: cells[1],
-      source: cells[2],
-      answer: cells[3],
-      comment: cells[4],
-      lineIdx: i,
-    });
-    lastRowLine = i;
-  }
-
-  const preTable = lines.slice(0, headerLine).join('\n');
-  const postTable = lines.slice(lastRowLine + 1).join('\n');
-
-  return { frontmatter, batchName, preTable, header, separator, rows, postTable };
+  return { frontmatter, batchName, segments, rows };
 }
 
 function splitRow(line) {
@@ -225,16 +218,22 @@ function splitRow(line) {
 }
 
 function buildMarkdown() {
-  const headerPart = state.frontmatter + (state.preTable ? state.preTable + '\n' : '');
-  const tableLines = [state.header, state.separator];
-  for (const r of state.rows) {
-    const a = state.answers[r.id];
-    const answer = a ? a.answer : r.answer;
-    const comment = a ? a.comment : r.comment;
-    tableLines.push(`| ${r.id} | ${r.fact} | ${r.source} | ${answer || ''} | ${comment || ''} |`);
+  const out = [];
+  for (const seg of state.segments) {
+    if (seg.type === 'text') {
+      out.push(seg.lines.join('\n'));
+    } else {
+      out.push(seg.header);
+      out.push(seg.separator);
+      for (const r of seg.rows) {
+        const a = state.answers[r.id];
+        const answer = a ? a.answer : r.answer;
+        const comment = a ? a.comment : r.comment;
+        out.push(`| ${r.id} | ${r.fact} | ${r.source} | ${answer || ''} | ${comment || ''} |`);
+      }
+    }
   }
-  const post = state.postTable ? '\n' + state.postTable : '';
-  return headerPart + tableLines.join('\n') + post;
+  return state.frontmatter + out.join('\n');
 }
 
 function loadAnswers() {
