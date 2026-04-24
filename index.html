@@ -79,6 +79,12 @@ input.url {
 .hint { color:var(--muted); font-size:13px; margin:4px 0 12px; }
 .recent { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:16px; }
 .chip { font-size:12px; padding:6px 10px; border:1px solid var(--border); border-radius:20px; background:var(--surface); color:var(--text); cursor:pointer; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.type-chip { display:inline-block; font-size:11px; font-weight:600; padding:2px 8px; border-radius:10px; margin-left:6px; text-transform:uppercase; letter-spacing:0.5px; }
+.type-doc { background:#4a90e2; color:white; }
+.type-plan { background:#ff9500; color:white; }
+.type-attr { background:#8e8e93; color:white; }
+.type-interp { background:#af52de; color:white; }
+.type-other { background:var(--surface); color:var(--muted); border:1px solid var(--border); }
 h1 { font-size:22px; margin:0 0 16px; }
 </style>
 </head>
@@ -98,7 +104,7 @@ h1 { font-size:22px; margin:0 0 16px; }
     <div class="batch-name" id="batchName">—</div>
     <div class="progress" id="progress">0 / 0</div>
   </div>
-  <div class="source" id="factId"></div>
+  <div class="source"><span id="factId"></span> <span id="factType" class="type-chip" style="display:none;"></span></div>
   <div class="fact" id="factText">—</div>
   <div class="source" id="factSource"></div>
   <div class="answers">
@@ -177,13 +183,23 @@ function parseMarkdown(text) {
   const flushText = () => {
     if (textBuf.length) { segments.push({ type:'text', lines: textBuf }); textBuf = []; }
   };
-  const headerRe = /^\|\s*id\s*\|\s*fact\s*\|\s*source\s*\|\s*answer\s*\|\s*comment\s*\|?\s*$/i;
-  const sepRe = /^\|\s*-+\s*(\|\s*-+\s*){3,}\|?\s*$/;
+  const REQUIRED = ['id', 'fact', 'source', 'answer', 'comment'];
+  const sepRe = /^\|\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$/;
+
+  function parseHeader(line) {
+    if (!line || !line.trim().startsWith('|')) return null;
+    const cells = splitRow(line).map(c => c.toLowerCase());
+    const map = {};
+    cells.forEach((c, i) => { if (c) map[c] = i; });
+    for (const k of REQUIRED) if (!(k in map)) return null;
+    return { columns: cells, map };
+  }
 
   for (let i = 0; i < lines.length; i++) {
     const h = lines[i];
     const sep = lines[i + 1];
-    if (headerRe.test(h) && sep !== undefined && sepRe.test(sep)) {
+    const parsed = parseHeader(h);
+    if (parsed && sep !== undefined && sepRe.test(sep)) {
       flushText();
       const tableRows = [];
       let j = i + 2;
@@ -191,12 +207,23 @@ function parseMarkdown(text) {
         const ln = lines[j];
         if (!ln.trim().startsWith('|')) break;
         const cells = splitRow(ln);
-        if (cells.length < 5) break;
-        const row = { id: cells[0], fact: cells[1], source: cells[2], answer: cells[3], comment: cells[4] };
+        if (cells.length < parsed.columns.length) {
+          while (cells.length < parsed.columns.length) cells.push('');
+        }
+        const row = {
+          cells,
+          columnMap: parsed.map,
+          id: cells[parsed.map.id] || '',
+          fact: cells[parsed.map.fact] || '',
+          source: cells[parsed.map.source] || '',
+          answer: cells[parsed.map.answer] || '',
+          comment: cells[parsed.map.comment] || '',
+          type: 'type' in parsed.map ? (cells[parsed.map.type] || '') : '',
+        };
         tableRows.push(row);
         rows.push(row);
       }
-      segments.push({ type:'table', header: h, separator: sep, rows: tableRows });
+      segments.push({ type:'table', header: h, separator: sep, columns: parsed.columns, columnMap: parsed.map, rows: tableRows });
       i = j - 1;
     } else {
       textBuf.push(h);
@@ -204,7 +231,7 @@ function parseMarkdown(text) {
   }
   flushText();
 
-  if (rows.length === 0) throw new Error('Nie znaleziono żadnej tabeli z nagłówkiem | id | fact | source | answer | comment |');
+  if (rows.length === 0) throw new Error('Nie znaleziono tabeli z kolumnami: id, fact, source, answer, comment (kolejność dowolna, dodatkowe kolumny OK)');
 
   return { frontmatter, batchName, segments, rows };
 }
@@ -227,9 +254,10 @@ function buildMarkdown() {
       out.push(seg.separator);
       for (const r of seg.rows) {
         const a = state.answers[r.id];
-        const answer = a ? a.answer : r.answer;
-        const comment = a ? a.comment : r.comment;
-        out.push(`| ${r.id} | ${r.fact} | ${r.source} | ${answer || ''} | ${comment || ''} |`);
+        const cells = r.cells.slice();
+        cells[seg.columnMap.answer] = a ? a.answer : r.answer;
+        cells[seg.columnMap.comment] = a ? a.comment : r.comment;
+        out.push('| ' + cells.map(c => c == null ? '' : String(c)).join(' | ') + ' |');
       }
     }
   }
@@ -274,6 +302,15 @@ function renderQuestion() {
   $('batchName').textContent = state.batchName || '(bez nazwy)';
   $('progress').textContent = `${state.currentIdx + 1} / ${state.rows.length}`;
   $('factId').textContent = r.id;
+  const chip = $('factType');
+  if (r.type) {
+    const t = r.type.toLowerCase();
+    chip.textContent = r.type;
+    chip.className = 'type-chip type-' + (['doc','plan','attr','interp'].includes(t) ? t : 'other');
+    chip.style.display = 'inline-block';
+  } else {
+    chip.style.display = 'none';
+  }
   $('factText').textContent = r.fact;
   $('factSource').textContent = r.source;
   const existing = state.answers[r.id];
